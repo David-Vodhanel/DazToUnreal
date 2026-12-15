@@ -27,69 +27,108 @@
 	"Plugins": [
 		{
 			"Name": "EditorScriptingUtilities",
-			"Enabled": true
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "LiveLink",
-			"Enabled": true
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "IKRig",
 			"Enabled": true,
-			"Optional": true
+			"Optional": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "AlembicImporter",
 			"Enabled": true,
-			"Optional": true
+			"Optional": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "MLDeformerFramework",
-			"Enabled": true
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "NNI",
 			"Enabled": true,
-			"Optional": true
+			"Optional": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "NeuralMorphModel",
-			"Enabled": true
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "VertexDeltaModel",
 			"Enabled": true,
-			"Optional": true
+			"Optional": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "ControlRig",
 			"Enabled": true,
-			"Optional": true
+			"Optional": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "LiveLinkControlRig",
 			"Enabled": true,
-			"Optional": true
+			"Optional": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "MetaHumanCharacter",
 			"Enabled": true,
-			"Optional": true
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "Mutable",
 			"Enabled": true,
-			"Optional": true
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "GeometryScripting",
 			"Enabled": true,
-			"Optional": true
+			"Optional": true,
+			"TargetAllowList": [
+				"Editor"
+			]
 		},
 		{
 			"Name": "HairStrands",
 			"Enabled": true,
-			"Optional": true
+			"TargetAllowList": [
+				"Editor"
+			]
 		}
 	]
 }

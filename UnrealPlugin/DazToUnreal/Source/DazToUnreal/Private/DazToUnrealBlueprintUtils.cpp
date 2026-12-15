@@ -558,13 +558,43 @@ void UDazToUnrealBlueprintUtils::ConvertToEpicSkeleton(USkeletalMesh* SkeletalMe
 	Modifier->SetBoneTransform("foot_r", RFootTransform, false);
 
 
-	Modifier->CommitSkeletonToSkeletalMesh();
+	// Point the mesh at the Epic target skeleton BEFORE committing. USkeletonModifier checks the edited
+	// hierarchy against the skeleton the mesh points to AT COMMIT TIME (SkeletonModifier.cpp PreCommitSkeleton).
+	// Against the import's own unique skeleton (still Daz-named) it is always incompatible and raises the modal
+	// "SkeletonModifier Merge Options" dialog; against the Epic skeleton the renamed hierarchy is compatible, so
+	// the commit takes the SimpleMerge path with no dialog. The mesh's ref pose (bone rotations) is the edited
+	// pose in every commit path (CommitSkeletonToSkeletalMesh -> SetRefSkeleton), so this changes no rotation.
+	USkeleton* TargetSkeleton = TargetEpicSkeleton->GetSkeleton();
+	USkeleton* const ImportSkeleton = SkeletalMesh->GetSkeleton();
+	if (!TargetSkeleton)
+	{
+		UE_LOG(LogDazToUnrealBlueprintUtils, Error, TEXT("Convert to Epic Skeleton: target mesh %s has no skeleton; '%s' left on its own skeleton with Daz bone names."), *TargetEpicSkeleton->GetName(), *SkeletalMesh->GetName());
+		return;
+	}
+	SkeletalMesh->SetSkeleton(TargetSkeleton);
+
+	bool bCommitted = false;
+	{
+		// If the hierarchy is still incompatible the engine would show the modal dialog, which blocks the game
+		// thread (and every MCP session) until a human answers. Unattended, the dialog is skipped and answers Cancel.
+		TGuardValue<bool> UnattendedGuard(GIsRunningUnattendedScript, true);
+		bCommitted = Modifier->CommitSkeletonToSkeletalMesh();
+	}
+	if (!bCommitted)
+	{
+		// Nothing was committed: the mesh still has its Daz bone names, so it must not be bound to (or merged into)
+		// the Epic skeleton. Put it back on its own skeleton and leave the Epic skeleton untouched.
+		SkeletalMesh->SetSkeleton(ImportSkeleton);
+		SkeletalMesh->MarkPackageDirty();
+		UE_LOG(LogDazToUnrealBlueprintUtils, Error, TEXT("Convert to Epic Skeleton: the skeleton edit of '%s' was not committed (hierarchy incompatible with %s, or no change); mesh left on its own skeleton %s with Daz bone names. See LogAnimation warnings above."),
+			*SkeletalMesh->GetName(), *TargetSkeleton->GetPathName(), ImportSkeleton ? *ImportSkeleton->GetPathName() : TEXT("<none>"));
+		return;
+	}
 
 	//UpdateReferencePose(SkeletalMesh, "lowerarm_l", FVector(0.0f, 0.0f, 37.0f));
 	//UpdateReferencePose(SkeletalMesh, "lowerarm_r", FVector(0.0f, 0.0f, 37.0f));
 
-	// Change the Skeleton
-	USkeleton* TargetSkeleton = TargetEpicSkeleton->GetSkeleton();
+	// Change the Skeleton (the SimpleMerge commit already merged; this is a no-op then, kept for older engines)
 	TargetSkeleton->MergeAllBonesToBoneTree(SkeletalMesh);
 	SkeletalMesh->SetSkeleton(TargetSkeleton);
 

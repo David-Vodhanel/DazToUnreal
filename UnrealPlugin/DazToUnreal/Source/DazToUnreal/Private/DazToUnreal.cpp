@@ -15,6 +15,8 @@
 #include "DazToUnrealMLDeformer.h"
 #include "DazToUnrealBlueprintUtils.h"
 #include "DazToUnrealRetarget.h"
+#include "DazToUnrealProvenance.h"
+#include "DazToUnrealAutoImport.h"
 
 #include "EditorLevelLibrary.h"
 #include "LevelEditor.h"
@@ -157,6 +159,9 @@ void FDazToUnrealModule::StartupModule()
 	// This code will execute after your module is loaded into memory; the exact timing is specified in the .uplugin file per-module
 	FDazToUnrealStyle::Initialize();
 	FDazToUnrealStyle::ReloadTextures();
+
+	// Let the asset registry carry the Daz product tags so provenance is queryable without loading assets.
+	FDazToUnrealProvenance::RegisterAssetRegistryTags();
 
 	FDazToUnrealCommands::Register();
 
@@ -490,11 +495,19 @@ bool FDazToUnrealModule::Tick(float DeltaTime)
 					TSharedPtr<FJsonObject> JsonObject = MakeShareable(new FJsonObject);
 					if (FJsonSerializer::Deserialize(JsonReader, JsonObject) && JsonObject.IsValid())
 					{
+						if (!DazToUnrealAutoImport::IsEnabled())
+						{
+							// Transient switch (DazToUnreal.AutoImport=0): record it for a manual import instead.
+							DazToUnrealAutoImport::AddPending(FileName);
+						}
+						else
+						{
 						// In UE5 the ticker can happen on worker threads, but some import processes want the game (main) thread.
 						//AsyncTask(ENamedThreads::GameThread, [this, JsonObject]() {
+							DazToUnrealAutoImport::SetNextRoute(TEXT("UDP"));
 							ImportFromDaz(JsonObject, FileName);
 							//});
-						
+						}
 					}
 					else
 					{
@@ -521,6 +534,9 @@ bool FDazToUnrealModule::Tick(float DeltaTime)
 
 UObject* FDazToUnrealModule::ImportFromDaz(TSharedPtr<FJsonObject> JsonObject, const FString& FileName)
 {
+	// Logs which route started this import and drops the file from the auto-import-off pending list.
+	DazToUnrealAutoImport::NoteImportStarting(FileName);
+
 	FScopedSlowTask Progress(10.0f, LOCTEXT("CreatingAutoJCMControlRig", "Importing from Daz"));
 	Progress.MakeDialog();
 	const UDazToUnrealSettings* CachedSettings = GetDefault<UDazToUnrealSettings>();
@@ -534,6 +550,11 @@ UObject* FDazToUnrealModule::ImportFromDaz(TSharedPtr<FJsonObject> JsonObject, c
 	 if (JsonObject->GetStringField(TEXT("Product Component Name")) != "")
 		AssetName = FDazToUnrealUtils::SanitizeName(JsonObject->GetStringField(TEXT("Product Component Name")));
 	 FString ImportFolder = JsonObject->GetStringField(TEXT("Import Folder"));
+
+	 // Which store product(s) this export came from - the licence basis. Older DTUs have no block; that is
+	 // reported as MISSING at the end of the import rather than silently accepted.
+	 const FDazImportProvenance Provenance = FDazToUnrealProvenance::Parse(JsonObject, FileName);
+
 	 DazAssetType AssetType = DazAssetType::StaticMesh;
 	 if (JsonObject->GetStringField(TEXT("Asset Type")) == TEXT("SkeletalMesh"))
 		  AssetType = DazAssetType::SkeletalMesh;
@@ -597,6 +618,12 @@ UObject* FDazToUnrealModule::ImportFromDaz(TSharedPtr<FJsonObject> JsonObject, c
 	 FString CharacterFolder = DAZImportFolder / AssetName;
 	 FString CharacterTexturesFolder = CharacterFolder / TEXT("Textures");
 	 FString CharacterMaterialFolder = CharacterFolder / TEXT("Materials");
+
+	 // Provenance: remember which packages already exist under every folder this import can write to, so the
+	 // assets it creates (including ones in the shared Animation / Pose / MLDeformer folders) can be found afterwards.
+	 const TArray<FString> ProvenanceWatchedFolders = { DAZImportFolder, DAZAnimationImportFolder, DazMLDeformerImportFolder, CachedSettings->PoseImportDirectory.Path };
+	 const TSet<FName> ProvenancePackagesBefore = FDazToUnrealProvenance::SnapshotPackages(ProvenanceWatchedFolders);
+
 	 if (BatchConversionMode != 0)
 	 {
 		 CharacterFolder = DAZImportFolder / BatchConversionDestPath;
@@ -714,6 +741,12 @@ UObject* FDazToUnrealModule::ImportFromDaz(TSharedPtr<FJsonObject> JsonObject, c
 #else
 		 UEditorLevelLibrary::SaveCurrentLevel();
 #endif
+		 {
+			 // The props were imported through their own DTUs (each carrying its own provenance); this stamps the level.
+			 const TArray<UObject*> ImportedAssets = FDazToUnrealProvenance::CollectImportedAssets(ProvenanceWatchedFolders, CharacterFolder, ProvenancePackagesBefore, nullptr);
+			 const int32 Stamped = FDazToUnrealProvenance::StampAssets(ImportedAssets, Provenance);
+			 FDazToUnrealProvenance::Notify(Provenance, AssetName, Stamped);
+		 }
 		 return nullptr;
 	 }
 
@@ -1339,6 +1372,26 @@ UObject* FDazToUnrealModule::ImportFromDaz(TSharedPtr<FJsonObject> JsonObject, c
 		 FDazToUnrealFbx::FixTwistBones(RootBone);
 	 }
 
+	 // Collapse Daz prop bones the target skeleton does not have (buttons, knots, ties), folding
+	 // their weights into the nearest surviving parent, so they never reach the shared skeleton.
+	 if (AssetType == DazAssetType::SkeletalMesh && CachedSettings->CollapseBonesNotInTargetSkeleton)
+	 {
+		 const FSoftObjectPath TargetSkeletonPath = FDazToUnrealUtils::GetSkeletonForImport(ImportData);
+		 if (const USkeleton* TargetSkeleton = Cast<USkeleton>(TargetSkeletonPath.TryLoad()))
+		 {
+			 FDazToUnrealFbx::CollapseBonesNotInTargetSkeleton(Scene, RootBone, TargetSkeleton, CachedSettings->BonesToPreserveOnCollapse);
+		 }
+	 }
+
+	 // Collapse rigid Daz prop bones (buttons, knots, ties). Unlike the pass above, this needs no
+	 // target skeleton - which is exactly why it works for Epic Skeleton / MetaHuman imports. Those
+	 // force bCreateUniqueSkeleton above, and GetSkeletonForImport returns an empty path for them,
+	 // so the target-skeleton pass can never fire on the imports that motivated the feature.
+	 if (AssetType == DazAssetType::SkeletalMesh && CachedSettings->CollapseRigidPropBones)
+	 {
+		 FDazToUnrealFbx::CollapseRigidPropBones(Scene, RootBone, CachedSettings->BonesToPreserveOnCollapse);
+	 }
+
 	 // Get a list of morph name mappings
 	 TMap<FString, FString> MorphMappings;
 	 TArray<TSharedPtr<FJsonValue>> morphList = JsonObject->GetArrayField(TEXT("Morphs"));
@@ -1826,6 +1879,13 @@ UObject* FDazToUnrealModule::ImportFromDaz(TSharedPtr<FJsonObject> JsonObject, c
 		 ContentBrowserModule.Get().SyncBrowserToAssets(AssetsToSelect);
 	 }
 
+	 // Provenance: stamp every asset this import produced, then say what licence basis it carries - or that it has none.
+	 {
+		 const TArray<UObject*> ImportedAssets = FDazToUnrealProvenance::CollectImportedAssets(ProvenanceWatchedFolders, CharacterFolder, ProvenancePackagesBefore, NewObject);
+		 const int32 Stamped = FDazToUnrealProvenance::StampAssets(ImportedAssets, Provenance);
+		 FDazToUnrealProvenance::Notify(Provenance, AssetName, Stamped);
+	 }
+
 	 return NewObject;
 }
 
@@ -2159,7 +2219,19 @@ UObject* FDazToUnrealModule::ImportFBXAsset(const DazToUnrealImportData& DazImpo
 							 CachedSettings->OtherSkeletons.Add(MappedSkeletonName, Skeleton);
 						 }
 					 }
-					 CachedSettings->SaveConfig(CPF_Config, *CachedSettings->GetDefaultConfigFilename());
+					 // NEVER SaveConfig(CPF_Config, GetDefaultConfigFilename()) here. With the default
+					 // Config argument that resolves to GConfig, so the whole of DefaultGame.ini is
+					 // rewritten from what this object just set - i.e. reduced to nothing but the
+					 // [/Script/DazToUnreal.DazToUnrealSettings] section, with a ";METADATA=(Diff=true,
+					 // UseCommands=true)" header (ConfigCacheIni.cpp:1355). It ate this project's
+					 // DefaultGame.ini twice on 2026-09-19, taking the AssetManager GameFeatureData rule
+					 // with it, which presents as "the whole game is broken", not as a config change.
+					 //
+					 // UObject::UpdateSingleSectionOfConfigFile is the reason the engine's own path is
+					 // safe: it passes a TEMPORARY sandbox FConfigCacheIni as SaveConfig's third argument
+					 // and then merges just this section back with FConfigFile::UpdateSections. This one
+					 // line is the supported wrapper for exactly that.
+					 CachedSettings->TryUpdateDefaultConfigFile();
 				}
 		  }
 	 }

@@ -1,5 +1,6 @@
 #include "DazToUnrealFactory.h"
 #include "DazToUnreal.h"
+#include "DazToUnrealAutoImport.h"
 #include "PackageTools.h"
 #include "Misc/FileHelper.h"
 #include "Engine/SkeletalMesh.h"
@@ -32,6 +33,11 @@ UObject* UDazToUnrealFactory::FactoryCreateFile(UClass* InClass, UObject* InPare
 		  TSharedPtr<FJsonObject> JsonObject = MakeShareable(new FJsonObject);
 		  if (FJsonSerializer::Deserialize(JsonReader, JsonObject) && JsonObject.IsValid())
 		  {
+				// Name the route for ImportFromDaz's "import STARTING" line. CWDazImportToolset.ImportDtu passes the marker in Parms.
+				const bool bFromImportDtu = Parms && FCString::Strstr(Parms, DazToUnrealAutoImport::ImportDtuParmsMarker) != nullptr;
+				DazToUnrealAutoImport::SetNextRoute(bFromImportDtu
+					? TEXT("factory: ImportDtu (MCP)")
+					: TEXT("factory: content-browser import / drag"));
 				return FDazToUnrealModule::Get().ImportFromDaz(JsonObject, Filename);
 		  }
 	 }

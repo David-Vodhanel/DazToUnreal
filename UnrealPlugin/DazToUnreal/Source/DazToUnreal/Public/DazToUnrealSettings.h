@@ -29,6 +29,21 @@ public:
 		ZeroRootRotationOnImport = true;
 		CombineIdenticalMaterials = true;
 		UpdatedFbxAsAscii = false;
+		CollapseBonesNotInTargetSkeleton = false;
+		CollapseRigidPropBones = false;
+		StampProvenanceMetadata = true;
+		// The provenance alerts are off by default: a publisher name cannot show whether the per-asset licence a
+		// game needs was bought, so they are not reliable yet. The Daz.* tags above still record everything.
+		WarnOnMissingProvenance = false;
+		WarnOnUnlicensedPublisher = false;
+		LogMissingProvenanceAsError = false;
+		LogUnlicensedPublisherAsWarning = false;
+		// How the Daz content database names the publisher of a Daz-published product. The store's
+		// own metadata is inconsistent about it, so all four spellings seen in the wild are listed.
+		LicensedPublisherNames.Add(TEXT("Daz Originals"));
+		LicensedPublisherNames.Add(TEXT("Daz Original"));
+		LicensedPublisherNames.Add(TEXT("DAZ 3D"));
+		LicensedPublisherNames.Add(TEXT("Daz 3D"));
 
 		CreateAutoJCMControlRig = true;
 		CreateFullBodyIKControlRig = true;
@@ -110,6 +125,30 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = PluginSettings, meta = (RelativeToGameContentDir, LongPackageName))
 		FDirectoryPath PoseImportDirectory;
 
+	/** Stamp every asset an import produces with Daz.* metadata tags (product name, store token, publisher, read-me URL) read from the DTU "Provenance" block, so the licence basis can always be found from the asset itself. */
+	UPROPERTY(config, EditAnywhere, Category = Provenance)
+		bool StampProvenanceMetadata;
+
+	/** Show a red editor notification when a DTU arrives without a Provenance block. Off by default. The import still completes either way; the assets are tagged Daz.ProvenanceSource=MISSING. */
+	UPROPERTY(config, EditAnywhere, Category = Provenance)
+		bool WarnOnMissingProvenance;
+
+	/** Show an editor notification when a product's publisher is not in Licensed Publisher Names. Off by default: a publisher name cannot show whether the per-asset licence a game needs was bought. Off: that import shows no notification; the Daz.* tags are stamped either way. */
+	UPROPERTY(config, EditAnywhere, Category = Provenance)
+		bool WarnOnUnlicensedPublisher;
+
+	/** Publisher / artist names (as the Daz content database records them) whose products your Daz licence covers. A product from anyone else is always logged as "NOT a licensed publisher" at Log verbosity; it is raised as a Warning or a notification only when Log Unlicensed Publisher As Warning or Warn On Unlicensed Publisher is on (both off by default). */
+	UPROPERTY(config, EditAnywhere, Category = Provenance)
+		TArray<FString> LicensedPublisherNames;
+
+	/** Write the "imported WITHOUT product provenance" line to the log as an Error. Off (the default): the same line is written at Log verbosity, so build systems that fail a step on any Error are not tripped. The notification is controlled separately by Warn On Missing Provenance. */
+	UPROPERTY(config, EditAnywhere, Category = Provenance)
+		bool LogMissingProvenanceAsError;
+
+	/** Write the "NOT a licensed publisher" line (one per product whose publisher is not in Licensed Publisher Names) to the log as a Warning. Off (the default): the same line is written at Log verbosity, so build systems that fail a step on any Warning are not tripped. The notification is controlled separately by Warn On Unlicensed Publisher. */
+	UPROPERTY(config, EditAnywhere, Category = Provenance)
+		bool LogUnlicensedPublisherAsWarning;
+
 	/** Show the FBX Import dialog when importing the udpated FBX file */
 	UPROPERTY(config, EditAnywhere, Category = PluginSettings, meta = (RelativeToGameContentDir, LongPackageName))
 		bool ShowFBXImportDialog;
@@ -133,6 +172,23 @@ public:
 	/** If true write the Updated (intermediate) FBX file as Ascii */
 	UPROPERTY(config, EditAnywhere, Category = PluginSettings)
 		bool UpdatedFbxAsAscii;
+
+	/** Collapse bones that do not exist in the target skeleton on import, folding their skin
+	    weights into the nearest surviving parent. Stops Daz prop bones (buttons, knots, ties)
+	    accumulating on a shared skeleton. */
+	UPROPERTY(config, EditAnywhere, Category = PluginSettings)
+		bool CollapseBonesNotInTargetSkeleton;
+
+	/** Collapse rigid Daz prop bones (buttons, knots, ties) into their nearest surviving parent on
+	    import. Unlike CollapseBonesNotInTargetSkeleton this needs no target skeleton and does no
+	    name matching, so it is the one that works for Epic Skeleton / MetaHuman imports - those
+	    force a unique skeleton, leaving nothing to compare names against. */
+	UPROPERTY(config, EditAnywhere, Category = PluginSettings)
+		bool CollapseRigidPropBones;
+
+	/** Bones to keep even when they would otherwise be collapsed. Applies to both collapse passes. */
+	UPROPERTY(config, EditAnywhere, Category = PluginSettings, meta = (EditCondition = "CollapseBonesNotInTargetSkeleton || CollapseRigidPropBones"))
+		TArray<FName> BonesToPreserveOnCollapse;
 
 	/** Create a Control Rig based Post Process Animation for handling AutoJCM morphs */
 	UPROPERTY(config, EditAnywhere, Category = ControlRig)

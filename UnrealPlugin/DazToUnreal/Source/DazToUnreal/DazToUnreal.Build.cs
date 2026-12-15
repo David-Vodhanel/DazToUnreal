@@ -135,33 +135,39 @@ public class DazToUnreal : ModuleRules
 		// The engine only enables an optional plugin reference if the target receipt already built it,
 		// so e.g. MetaHumanCharacter (EnabledByDefault false) is silently skipped in the launcher engine
 		// and UnrealEditor-DazToUnreal.dll fails with missing imports.
+		// The build only checks the descriptor. Per-engine templates in UnrealPlugin/Descriptors/ are
+		// applied by Scripts/Set-EngineDescriptor.ps1.
 		List<string> RequiredPlugins = new List<string> { "MLDeformerFramework", "NeuralMorphModel" };
 #if UE_5_8_OR_LATER
 		RequiredPlugins.AddRange(new string[] { "MetaHumanCharacter", "Mutable", "HairStrands" });
 #endif
 		string PluginFilePath = Path.Combine(PluginDirectory, "DazToUnreal.uplugin");
 		PluginDescriptor Descriptor = PluginDescriptor.FromFile(EpicGames.Core.FileReference.FromString(PluginFilePath));
-		bool bDescriptorChanged = false;
-		foreach(var RequestedPlugin in Descriptor.Plugins)
+		List<string> NotRequired = new List<string>();
+		foreach (string RequiredName in RequiredPlugins)
 		{
-			if(RequiredPlugins.Contains(RequestedPlugin.Name) && RequestedPlugin.bOptional == true)
+			bool bIsRequired = false;
+			if (Descriptor.Plugins != null)
 			{
-				RequestedPlugin.bOptional = false;
-				bDescriptorChanged = true;
+				foreach (PluginReferenceDescriptor Reference in Descriptor.Plugins)
+				{
+					if (string.Equals(Reference.Name, RequiredName, System.StringComparison.OrdinalIgnoreCase) && Reference.bEnabled && !Reference.bOptional)
+					{
+						bIsRequired = true;
+						break;
+					}
+				}
+			}
+			if (!bIsRequired)
+			{
+				NotRequired.Add(RequiredName);
 			}
 		}
-		if (bDescriptorChanged)
+		if (NotRequired.Count > 0)
 		{
-			try
-			{
-				// Perforce / robocopied checkouts leave the uplugin read-only, which silently skipped this save before
-				File.SetAttributes(PluginFilePath, File.GetAttributes(PluginFilePath) & ~FileAttributes.ReadOnly);
-				Descriptor.Save2(PluginFilePath);
-			}
-			catch (System.Exception Ex)
-			{
-				System.Console.WriteLine("DazToUnreal: warning: could not mark statically linked plugins as required in " + PluginFilePath + " (" + Ex.Message + "). The packaged plugin may fail to load.");
-			}
+			string EngineVersion = Target.Version.MajorVersion + "." + Target.Version.MinorVersion;
+			throw new BuildException("DazToUnreal: " + PluginFilePath + " must reference these plugins as enabled and NOT optional for UE " + EngineVersion + ": " + string.Join(", ", NotRequired) +
+				". Apply this engine's template, from the DazToUnreal repository root: pwsh -File Scripts/Set-EngineDescriptor.ps1 -EngineVersion " + EngineVersion);
 		}
 #endif
 	}
