@@ -7,6 +7,18 @@
 
 #include "dzbridge.h"
 
+// Daz Studio 6.25 and 6.26 each need their own build. The MSBuild projects pass the SDK
+// minor version they were asked for, so a wrong DazSdk6Dir stops here.
+#if defined(DTU_DAZ6_SDK_MINOR) && DZ_SDK_VERSION_MINOR != DTU_DAZ6_SDK_MINOR
+#error "The Daz Studio SDK headers are not the version this build was configured for"
+#endif
+
+// An older dzbridge-common builds a DLL without the SDK version tag, which Daz Studio 6.26
+// does not load.
+#if defined(DTU_DAZ6) && defined(DZ_PLUGIN_SDK_VERSION_TAG) && !defined(DTU_PLUGIN_SDK_VERSION_TAG)
+#error "dzbridge-common is out of date. Run: git submodule update --init"
+#endif
+
 CPP_PLUGIN_DEFINITION("Daz To Unreal Bridge");
 
 DZ_PLUGIN_AUTHOR("Daz 3D, Inc");

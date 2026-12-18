@@ -206,7 +206,8 @@ void FDazToUnrealModule::StartupModule()
 		const FString ResourcesDir = IPluginManager::Get().FindPlugin("DazToUnreal")->GetBaseDir() / TEXT("Resources");
 		const bool bHasDazStudioPlugin =
 			FPaths::FileExists(ResourcesDir / TEXT("dzunrealbridge.dll")) ||
-			FPaths::FileExists(ResourcesDir / TEXT("dsp_daztounreal.dll"));
+			FPaths::FileExists(ResourcesDir / TEXT("DazStudio6_25/dsp_daztounreal.dll")) ||
+			FPaths::FileExists(ResourcesDir / TEXT("DazStudio6_26/dsp_daztounreal.dll"));
 
 		if (bHasDazStudioPlugin)
 		{

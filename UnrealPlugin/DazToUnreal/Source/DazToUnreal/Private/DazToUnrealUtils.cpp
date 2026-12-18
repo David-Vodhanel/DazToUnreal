@@ -4,6 +4,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
 #include "Misc/MessageDialog.h"
+#include "Misc/SecureHash.h"
 #include "Interfaces/IPluginManager.h"
 #include "UObject/SoftObjectPath.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -287,19 +288,20 @@ namespace
 		const TCHAR* Label;		// user-facing, e.g. "Daz Studio 4"
 		const TCHAR* RegSubKey;	// under HKEY_CURRENT_USER
 		const TCHAR* DllName;	// matching build shipped in Resources/
+		bool bBuildPerMinor;	// the build is in Resources/DazStudio<major>_<minor>/
 	};
 
 	static const FKnownVersion KnownVersions[] =
 	{
-		{ TEXT("Daz Studio 4"), TEXT("Software\\DAZ\\Studio4"), TEXT("dzunrealbridge.dll") },
-		{ TEXT("Daz Studio 6"), TEXT("Software\\DAZ\\Studio6"), TEXT("dsp_daztounreal.dll") },
+		{ TEXT("Daz Studio 4"), TEXT("Software\\DAZ\\Studio4"), TEXT("dzunrealbridge.dll"), false },
+		{ TEXT("Daz Studio 6"), TEXT("Software\\DAZ\\Studio6"), TEXT("dsp_daztounreal.dll"), true },
 	};
 
 	struct FTarget
 	{
 		FString VersionLabel;
 		FString DllName;
-		FString SourceDir;	// Resources folder (where the source DLL lives)
+		FString SourceDir;	// folder the source DLL ships in
 		FString SourcePath;	// SourceDir\DllName
 		FString PluginsDir;	// <install>\plugins
 		FString DestPath;	// PluginsDir\DllName
@@ -358,6 +360,17 @@ namespace
 		return true;
 	}
 
+	// Daz Studio 6.25 and 6.26 share one registry key and one DLL name, but each
+	// only loads a plugin built with its own SDK. The exe's version tells them
+	// apart. Returns the minor version, or 0 if it is missing or older than 6.25.
+	static uint32 DazStudio6MinorVersion(const FString& InstallPath)
+	{
+		const uint64 Version = FWindowsPlatformMisc::GetFileVersion(InstallPath / TEXT("DAZStudio.exe"));
+		const uint32 Major = uint32(Version >> 48);
+		const uint32 Minor = uint32(Version >> 32) & 0xFFFF;
+		return Major == 6 && Minor >= 25 ? Minor : 0;
+	}
+
 	// Full path to an in-box System32 binary (robocopy.exe / cmd.exe).
 	static FString System32Exe(const TCHAR* ExeName)
 	{
@@ -371,14 +384,16 @@ namespace
 
 	// robocopy takes a source DIR + dest DIR + filename filter, not a file path.
 	// /R:1 /W:1 overrides the absurd defaults (1,000,000 retries / 30s wait) that
-	// would otherwise hang ~forever on a locked DLL.
+	// would otherwise hang ~forever on a locked DLL. /IS copies even if size and
+	// time match, which the 6.25 and 6.26 builds of one DLL could.
 	static FString RobocopyArgs(const FTarget& T)
 	{
-		return FString::Printf(TEXT("\"%s\" \"%s\" \"%s\" /R:1 /W:1"), *T.SourceDir, *T.PluginsDir, *T.DllName);
+		return FString::Printf(TEXT("\"%s\" \"%s\" \"%s\" /IS /R:1 /W:1"), *T.SourceDir, *T.PluginsDir, *T.DllName);
 	}
 
 	// Resolve every installed Daz version that we have a matching build for.
-	static TArray<FTarget> BuildTargets()
+	// OutSkipped explains each installed version that we don't.
+	static TArray<FTarget> BuildTargets(TArray<FString>& OutSkipped)
 	{
 		TArray<FTarget> Targets;
 
@@ -414,16 +429,32 @@ namespace
 				continue;
 			}
 
-			const FString SourcePath = ResourcesDir + TEXT("\\") + Known.DllName;
+			FString VersionLabel = Known.Label;
+			FString SourceDir = ResourcesDir;
+			if (Known.bBuildPerMinor)
+			{
+				const uint32 Minor = DazStudio6MinorVersion(InstallPath);
+				if (Minor == 0)
+				{
+					OutSkipped.Add(FString::Printf(TEXT("%s: could not find a supported version of DAZStudio.exe in %s"), Known.Label, *InstallPath));
+					continue;
+				}
+				VersionLabel = FString::Printf(TEXT("Daz Studio 6.%u"), Minor);
+				// Versions after 6.26 get the newest build we have.
+				SourceDir += FString::Printf(TEXT("\\DazStudio6_%u"), FMath::Min(Minor, 26u));
+			}
+
+			const FString SourcePath = SourceDir + TEXT("\\") + Known.DllName;
 			if (!FPaths::FileExists(SourcePath))
 			{
-				continue; // no matching build shipped for this version
+				OutSkipped.Add(FString::Printf(TEXT("%s: this release has no plugin build for it"), *VersionLabel));
+				continue;
 			}
 
 			FTarget Target;
-			Target.VersionLabel = Known.Label;
+			Target.VersionLabel = VersionLabel;
 			Target.DllName = Known.DllName;
-			Target.SourceDir = ResourcesDir;
+			Target.SourceDir = SourceDir;
 			Target.SourcePath = SourcePath;
 			Target.PluginsDir = InstallPathToPluginsDir(InstallPath);
 			Target.DestPath = Target.PluginsDir + TEXT("\\") + Known.DllName;
@@ -453,19 +484,19 @@ namespace
 
 	// Truth source for whether a target ended up installed: the chained exit code
 	// of robocopy/cmd is unreliable, so confirm the destination matches the source.
+	// Compares contents: another version's DLL can have the same name and size.
 	static bool VerifyInstalled(const FTarget& Target)
 	{
-		IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
-		const int64 SrcSize = PlatformFile.FileSize(*Target.SourcePath);
-		const int64 DstSize = PlatformFile.FileSize(*Target.DestPath);
-		return SrcSize >= 0 && DstSize == SrcSize;
+		const FMD5Hash SourceHash = FMD5Hash::HashFile(*Target.SourcePath);
+		return SourceHash.IsValid() && SourceHash == FMD5Hash::HashFile(*Target.DestPath);
 	}
 }
 
 void FDazToUnrealUtils::InstallDazStudioPlugin()
 {
-	const TArray<FTarget> Targets = BuildTargets();
-	if (Targets.Num() == 0)
+	TArray<FString> NotInstalled;
+	const TArray<FTarget> Targets = BuildTargets(NotInstalled);
+	if (Targets.Num() == 0 && NotInstalled.Num() == 0)
 	{
 		FMessageDialog::Open(EAppMsgType::Ok, LOCTEXT("DazInstall_NoTargets",
 			"No installed Daz Studio version with a matching plugin build was found.\n\n"
@@ -516,7 +547,6 @@ void FDazToUnrealUtils::InstallDazStudioPlugin()
 
 	// Build the result report from re-verified destinations, not exit codes.
 	TArray<FString> Installed;
-	TArray<FString> NotInstalled;
 
 	for (const FTarget& Target : Targets)
 	{

@@ -39,6 +39,8 @@ set(USE_DZBRIDGE_STATIC "ON")
 # like the DS4 build -- nothing here is hardcoded. Typical configure:
 #   -DDAZ6=ON -DDAZ_SDK_DIR=<DS6 SDK> -DCMAKE_PREFIX_PATH=<Qt6 install>
 #   plus the shared FBX_SDK_DIR / OPENSUBDIV_DIR / ALEMBIC_DIR / IMATH_DIR.
+# Daz Studio 6.25 and 6.26 each load only a plugin built with their own SDK, so
+# DAZ_SDK_DIR decides which one is built. Use a separate build folder for each.
 # Only the DS6-vs-DS4 SDK *layout* differences are branched on DAZ6.
 option(DAZ6 "Build the Daz Studio 6 (Qt6) variant of the plugin" OFF)
 
@@ -209,6 +211,13 @@ endif()
 # Daz Studio 6 build settings
 ############################
 if(DAZ6)
+	# Read the version from the SDK itself, so the folder can have any name.
+	file(STRINGS "${DAZ_SDK_DIR}/include/dzversion.h" DAZ6_SDK_MINOR_LINE REGEX "^#define[ \t]+DZ_SDK_VERSION_MINOR[ \t]")
+	if(NOT DAZ6_SDK_MINOR_LINE MATCHES "[ \t](25|26)([^0-9]|$)")
+		message(FATAL_ERROR "DAZ6: expected the Daz Studio 6.25 or 6.26 SDK in DAZ_SDK_DIR, found '${DAZ6_SDK_MINOR_LINE}'.")
+	endif()
+	message(STATUS "Building for Daz Studio 6.${CMAKE_MATCH_1} with CMake ${CMAKE_VERSION}")
+
 	# Same defines/flags the DS6 SDK requires (mirrors the DS6 .vcxproj projects).
 	add_compile_definitions(DTU_DAZ6 DZ_QT_MIGRATION _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
 	set(CMAKE_CXX_STANDARD 17)
@@ -223,6 +232,18 @@ if(DAZ6)
 		message(FATAL_ERROR "DAZ6: dzsdkmemory could not be located. Check DAZ_SDK_DIR (expected <SDK>/${DZ_MIXED_PLATFORM}/lib/).")
 		return()
 	endif()
+
+	# These paths are cached, so changing DAZ_SDK_DIR in an existing build folder would
+	# keep the previous SDK's files and mix two versions.
+	cmake_path(SET DAZ6_SDK_ROOT "${DAZ_SDK_DIR}")
+	foreach(DAZ6_SDK_PATH_VAR DZ_SDK_INCLUDE DAZ_SDK_LIB DAZ_SDK_MEMORY_LIB DAZ_SDK_DPC_EXE)
+		cmake_path(SET DAZ6_SDK_PATH "${${DAZ6_SDK_PATH_VAR}}")
+		cmake_path(IS_PREFIX DAZ6_SDK_ROOT "${DAZ6_SDK_PATH}" DAZ6_SDK_PATH_OK)
+		if(NOT DAZ6_SDK_PATH_OK)
+			message(FATAL_ERROR "DAZ6: ${DAZ6_SDK_PATH_VAR} (${DAZ6_SDK_PATH}) is not inside DAZ_SDK_DIR (${DAZ6_SDK_ROOT}). Use a separate, empty build folder for each Daz Studio SDK.")
+		endif()
+	endforeach()
+
 	add_library(dzsdkmemory SHARED IMPORTED)
 	if(WIN32)
 		set_property(TARGET dzsdkmemory APPEND PROPERTY IMPORTED_IMPLIB ${DAZ_SDK_MEMORY_LIB})
