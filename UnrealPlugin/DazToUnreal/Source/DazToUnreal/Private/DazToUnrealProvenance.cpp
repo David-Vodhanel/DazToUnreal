@@ -379,7 +379,11 @@ int32 FDazToUnrealProvenance::StampAssets(const TArray<UObject*>& Assets, const 
 			continue;
 		}
 		// Same store UEditorAssetLibrary::SetMetadataTag writes; it is saved with the package and read back per asset.
+#if ENGINE_MAJOR_VERSION >= 5 && ENGINE_MINOR_VERSION >= 6
 		FMetaData& MetaData = Package->GetMetaData();
+#else
+		UMetaData& MetaData = *Package->GetMetaData();
+#endif
 		for (const TPair<FName, FString>& Tag : Tags)
 		{
 			MetaData.SetValue(Asset, Tag.Key, *Tag.Value);
