@@ -320,7 +320,7 @@ if blueprint:
     for parent_bone, child_bone_list in parent_list.items():
         if not parent_bone in bones_in_dtu: continue
         filtered_child_bone_list = [bone for bone in child_bone_list if bone in bones_in_dtu]
-        for child_bone in child_bone_list:
+        for child_bone in filtered_child_bone_list:
             hierarchy_controller.set_parent(unreal.RigElementKey(type=unreal.RigElementType.CONTROL, name= child_bone + '_ctrl'), unreal.RigElementKey(type=unreal.RigElementType.CONTROL, name= parent_bone + '_ctrl'), True)
             hierarchy.set_local_transform(unreal.RigElementKey(type=unreal.RigElementType.CONTROL, name=child_bone + '_ctrl'), unreal.Transform(location=[0.000000,0.000000,0.000000],rotation=[0.000000,0.000000,-0.000000],scale=[1.000000,1.000000,1.000000]), True, True)
         

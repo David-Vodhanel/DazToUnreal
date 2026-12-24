@@ -431,7 +431,8 @@ UMaterialInstanceConstant* FDazToUnrealMaterials::CreateMaterial(const FString C
 				if (MaterialProperty.Type == TEXT("Texture"))
 				{
 					FSoftObjectPath TextureAssetPath(CharacterTexturesFolder / MaterialProperty.Value);
-					UObject* TextureAsset = TextureAssetPath.TryLoad();
+					// An empty value means no texture (e.g. no subsurface alpha map for Genesis 9), so there is nothing to load
+					UObject* TextureAsset = MaterialProperty.Value.IsEmpty() ? nullptr : TextureAssetPath.TryLoad();
 					if (TextureAsset == nullptr)
 					{
 						FSoftObjectPath TextureAssetPathFull(MaterialProperty.Value);
